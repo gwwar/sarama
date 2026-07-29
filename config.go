@@ -186,6 +186,15 @@ type Config struct {
 		// The maximum permitted size of a message (defaults to 1000000). Should be
 		// set equal to or smaller than the broker's `message.max.bytes`.
 		MaxMessageBytes int
+		// TopicMaxMessageBytes optionally overrides MaxMessageBytes on a
+		// per-topic basis. Kafka's `max.message.bytes` can be set per topic and
+		// bounds the size of a whole RecordBatch (a compressed message set), not
+		// an individual record. When producing to topics whose broker-side cap
+		// differs from the cluster/global default, set the matching per-topic
+		// value here so the producer bounds each (topic, partition) RecordBatch
+		// to the right ceiling. Topics absent from the map fall back to
+		// MaxMessageBytes. Each value must be > 0 and smaller than MaxRequestSize.
+		TopicMaxMessageBytes map[string]int
 		// The level of acknowledgement reliability needed from the broker (defaults
 		// to WaitForLocal). Equivalent to the `request.required.acks` setting of the
 		// JVM producer.
@@ -616,6 +625,17 @@ func (c *Config) groupStrategies() []BalanceStrategy {
 	return c.Consumer.Group.Rebalance.GroupStrategies
 }
 
+// producerMaxMessageBytes returns the effective maximum message-set size in
+// bytes for the given topic. If the topic has an entry in
+// Producer.TopicMaxMessageBytes it is used, otherwise the global
+// Producer.MaxMessageBytes applies.
+func (c *Config) producerMaxMessageBytes(topic string) int {
+	if v, ok := c.Producer.TopicMaxMessageBytes[topic]; ok {
+		return v
+	}
+	return c.Producer.MaxMessageBytes
+}
+
 // Validate checks a Config instance. It will return a
 // ConfigurationError if the specified values don't make sense.
 //
@@ -638,6 +658,11 @@ func (c *Config) Validate() error {
 	}
 	if c.Producer.MaxMessageBytes >= int(MaxRequestSize) {
 		Logger.Println("Producer.MaxMessageBytes must be smaller than MaxRequestSize; it will be ignored.")
+	}
+	for topic, mmb := range c.Producer.TopicMaxMessageBytes {
+		if mmb >= int(MaxRequestSize) {
+			Logger.Printf("Producer.TopicMaxMessageBytes[%q] must be smaller than MaxRequestSize; it will be ignored.", topic)
+		}
 	}
 	if c.Producer.Flush.Bytes >= int(MaxRequestSize) {
 		Logger.Println("Producer.Flush.Bytes must be smaller than MaxRequestSize; it will be ignored.")
@@ -790,6 +815,12 @@ func (c *Config) Validate() error {
 		return ConfigurationError("Producer.Retry.Max must be >= 0")
 	case c.Producer.Retry.Backoff < 0:
 		return ConfigurationError("Producer.Retry.Backoff must be >= 0")
+	}
+
+	for topic, mmb := range c.Producer.TopicMaxMessageBytes {
+		if mmb <= 0 {
+			return ConfigurationError(fmt.Sprintf("Producer.TopicMaxMessageBytes[%q] must be > 0", topic))
+		}
 	}
 
 	if c.Producer.Compression == CompressionLZ4 && !c.Version.IsAtLeast(V0_10_0_0) {

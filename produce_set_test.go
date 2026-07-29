@@ -88,6 +88,34 @@ func TestProduceSetAddingMessagesOverflowBytesLimit(t *testing.T) {
 	}
 }
 
+func TestProduceSetAddingMessagesTopicOverflowBytesLimit(t *testing.T) {
+	parent, ps := makeProduceSet()
+	// Global cap is generous, but this topic has a much smaller broker-side
+	// max.message.bytes, so the per-(topic, partition) RecordBatch should be
+	// bounded by the per-topic override rather than the global default.
+	parent.conf.Producer.MaxMessageBytes = 1_000_000
+	parent.conf.Producer.TopicMaxMessageBytes = map[string]int{"t-small": 1000}
+
+	small := &ProducerMessage{Topic: "t-small", Key: StringEncoder(TestMessage), Value: StringEncoder(TestMessage)}
+
+	for ps.bufferBytes+small.ByteSize(2) < parent.conf.Producer.TopicMaxMessageBytes["t-small"] {
+		if ps.wouldOverflow(small) {
+			t.Error("set shouldn't fill up before the per-topic 1000 byte cap")
+		}
+		safeAddMessage(t, ps, small)
+	}
+
+	if !ps.wouldOverflow(small) {
+		t.Error("set should be full once the per-topic 1000 byte cap is reached")
+	}
+
+	// A topic without an override should still use the generous global cap.
+	big := &ProducerMessage{Topic: "t-big", Key: StringEncoder(TestMessage), Value: StringEncoder(TestMessage)}
+	if ps.wouldOverflow(big) {
+		t.Error("topic without an override should not overflow under the global cap")
+	}
+}
+
 func TestProduceSetPartitionTracking(t *testing.T) {
 	_, ps := makeProduceSet()
 

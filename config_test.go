@@ -350,6 +350,13 @@ func TestProducerConfigValidates(t *testing.T) {
 			"Producer.MaxMessageBytes must be > 0",
 		},
 		{
+			"TopicMaxMessageBytes",
+			func(cfg *Config) {
+				cfg.Producer.TopicMaxMessageBytes = map[string]int{"t": 0}
+			},
+			`Producer.TopicMaxMessageBytes["t"] must be > 0`,
+		},
+		{
 			"RequiredAcks",
 			func(cfg *Config) {
 				cfg.Producer.RequiredAcks = -2
@@ -632,4 +639,23 @@ func ExampleConfig_metrics() {
 	//   value:               1
 	// gauge sarama.m2
 	//   value:               2
+}
+
+func TestProducerMaxMessageBytesForTopic(t *testing.T) {
+	cfg := NewTestConfig()
+	cfg.Producer.MaxMessageBytes = 1_000_000
+	cfg.Producer.TopicMaxMessageBytes = map[string]int{"small-topic": 81920}
+
+	if got := cfg.producerMaxMessageBytes("small-topic"); got != 81920 {
+		t.Errorf("expected per-topic override 81920 for small-topic, got %d", got)
+	}
+	if got := cfg.producerMaxMessageBytes("other-topic"); got != 1_000_000 {
+		t.Errorf("expected global default 1000000 for other-topic, got %d", got)
+	}
+
+	// A nil override map must fall back to the global default without panicking.
+	cfg.Producer.TopicMaxMessageBytes = nil
+	if got := cfg.producerMaxMessageBytes("small-topic"); got != 1_000_000 {
+		t.Errorf("expected global default 1000000 with nil override map, got %d", got)
+	}
 }
